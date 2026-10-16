@@ -1,0 +1,575 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>smartvoxels viewer</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #15171c;
+    --panel: rgba(22, 25, 31, 0.9);
+    --border: rgba(255, 255, 255, 0.08);
+    --text: #e7e9ee;
+    --muted: #8d94a3;
+    --accent: #7cb8ff;
+    --fail: #ff5d5d;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; height: 100%; overflow: hidden;
+    background: var(--bg); color: var(--text);
+    font: 13px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  #stage { position: fixed; inset: 0; }
+  #stage canvas { display: block; }
+  .panel {
+    position: fixed; padding: 12px 14px;
+    background: var(--panel); backdrop-filter: blur(8px);
+    border: 1px solid var(--border); border-radius: 10px;
+  }
+  #info { top: 12px; left: 12px; width: 250px; max-height: calc(100% - 90px); overflow: auto; }
+  #view { top: 12px; right: 12px; width: 230px; }
+  #transport { left: 12px; right: 12px; bottom: 12px; display: flex; align-items: center; gap: 6px; padding: 8px 12px; }
+  #timeline { flex: 1; min-width: 60px; }
+  h1 { font-size: 13px; margin: 0; font-weight: 600; letter-spacing: 0.02em; }
+  .muted { color: var(--muted); }
+  .file { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row { display: flex; justify-content: space-between; gap: 8px; }
+  .row b, .num { font-variant-numeric: tabular-nums; font-weight: 600; }
+  .section { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); }
+  .label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin-bottom: 4px; }
+  .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
+  .legend { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 8px; }
+  .fail { color: var(--fail); }
+  button, select {
+    height: 28px; padding: 0 8px; min-width: 32px; cursor: pointer;
+    background: #262a33; color: var(--text); font: inherit;
+    border: 1px solid var(--border); border-radius: 6px;
+  }
+  button:hover, select:hover { background: #2f3440; }
+  #play { min-width: 64px; }
+  input[type=range] { accent-color: var(--accent); width: 100%; }
+  .slider { margin-bottom: 8px; }
+  .slider .row { margin-bottom: 2px; }
+  label.check { display: flex; align-items: center; gap: 6px; margin-top: 6px; cursor: pointer; }
+  #frameLabel { min-width: 96px; text-align: right; }
+  #empty { position: fixed; inset: 0; display: grid; place-items: center; padding: 16px; }
+  .drop {
+    max-width: 480px; padding: 36px 40px; text-align: center;
+    background: rgba(22, 25, 31, 0.6);
+    border: 1.5px dashed rgba(255, 255, 255, 0.18); border-radius: 14px;
+  }
+  .drop p { margin: 8px 0; }
+  body.dragging .drop { border-color: var(--accent); }
+  code {
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px;
+    background: rgba(255, 255, 255, 0.06); padding: 1px 5px; border-radius: 4px;
+  }
+  #error { color: var(--fail); }
+  .hidden { display: none !important; }
+  @media (max-width: 760px) {
+    #info { width: auto; right: 12px; max-height: 38%; }
+    #view { top: auto; bottom: 64px; left: 12px; right: 12px; width: auto; }
+    #frameLabel { display: none; }
+  }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+  }
+}
+</script>
+</head>
+<body>
+<div id="stage"></div>
+
+<div id="empty">
+  <div class="drop">
+    <h1>smartvoxels viewer</h1>
+    <p class="muted">Drop a <code>.svrec</code> recording here, or</p>
+    <p><button id="choose">Choose file…</button><input id="file" type="file" accept=".svrec" hidden></p>
+    <p class="muted">Record one with <code>dotnet run --project samples/AntColony</code></p>
+    <p id="error"></p>
+  </div>
+</div>
+
+<aside id="info" class="panel hidden">
+  <h1>smartvoxels</h1>
+  <div id="fileName" class="file muted"></div>
+  <div class="section">
+    <div class="row"><span>Tick</span><b id="tick">0</b></div>
+    <div id="population"></div>
+  </div>
+  <div class="section">
+    <div class="label">Globals</div>
+    <div id="globals"></div>
+  </div>
+  <div class="section">
+    <div class="label">Last step</div>
+    <div id="results"></div>
+  </div>
+  <div class="section">
+    <div class="label">Legend</div>
+    <div id="legend" class="legend"></div>
+  </div>
+</aside>
+
+<aside id="view" class="panel hidden">
+  <div class="label">View</div>
+  <div class="slider">
+    <div class="row"><span>Top cut (z ≤)</span><span id="cutTopValue" class="num"></span></div>
+    <input id="cutTop" type="range" min="0" value="0">
+  </div>
+  <div class="slider">
+    <div class="row"><span>Front cut (y ≥)</span><span id="cutFrontValue" class="num"></span></div>
+    <input id="cutFront" type="range" min="0" value="0">
+  </div>
+  <label class="check"><input id="showEntities" type="checkbox" checked> Show entities</label>
+  <label class="check"><input id="highlightFailures" type="checkbox"> Highlight failed actions</label>
+  <div class="section muted">Drag to orbit · right-drag to pan · scroll to zoom · space to play</div>
+</aside>
+
+<div id="transport" class="panel hidden">
+  <button id="first" title="First frame (Home)">⏮</button>
+  <button id="back" title="Step back (←)">‹</button>
+  <button id="play" title="Play / pause (space)">▶ Play</button>
+  <button id="forward" title="Step forward (→)">›</button>
+  <button id="last" title="Last frame (End)">⏭</button>
+  <select id="speed" title="Playback speed">
+    <option value="5">5 t/s</option>
+    <option value="10">10 t/s</option>
+    <option value="20" selected>20 t/s</option>
+    <option value="40">40 t/s</option>
+    <option value="80">80 t/s</option>
+    <option value="200">200 t/s</option>
+  </select>
+  <input id="timeline" type="range" min="0" max="0" value="0">
+  <span id="frameLabel" class="num muted"></span>
+  <button id="open" title="Open another recording">Open…</button>
+</div>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const $ = (id) => document.getElementById(id);
+const FAIL_COLOR = new THREE.Color(0xff4a4a);
+
+// ---------- recording format (see src/SmartVoxels.Core/Recording/Recorder.cs) ----------
+
+async function readRecording(blob) {
+  let buffer = await blob.arrayBuffer();
+  const head = new Uint8Array(buffer, 0, Math.min(2, buffer.byteLength));
+  if (head[0] === 0x1f && head[1] === 0x8b) {
+    const stream = new Blob([buffer]).stream().pipeThrough(new DecompressionStream('gzip'));
+    buffer = await new Response(stream).arrayBuffer();
+  }
+  return parseRecording(buffer);
+}
+
+function parseRecording(buffer) {
+  const view = new DataView(buffer);
+  const magic = String.fromCharCode(...new Uint8Array(buffer, 0, 5));
+  if (magic !== 'SVREC') throw new Error('Not a smartvoxels recording.');
+  const version = view.getUint16(6, true);
+  if (version !== 1) throw new Error(`Unsupported recording version ${version}.`);
+
+  let o = 8;
+  const headerLength = view.getUint32(o, true); o += 4;
+  const header = JSON.parse(new TextDecoder().decode(new Uint8Array(buffer, o, headerLength))); o += headerLength;
+  const [X, Y, Z] = header.size;
+  const cells = X * Y * Z;
+  const initial = new Uint16Array(cells);
+  new Uint8Array(initial.buffer).set(new Uint8Array(buffer, o, cells * 2)); o += cells * 2;
+
+  const globalCount = header.globals.length;
+  const resultCount = header.results.length;
+  const current = initial.slice();
+  const frames = [];
+  try {
+    while (o < buffer.byteLength) {
+      const tick = Number(view.getBigInt64(o, true)); o += 8;
+      const changeCount = view.getUint32(o, true); o += 4;
+      const index = new Uint32Array(changeCount), material = new Uint16Array(changeCount), previous = new Uint16Array(changeCount);
+      for (let i = 0; i < changeCount; i++, o += 6) {
+        const at = view.getUint32(o, true);
+        index[i] = at;
+        material[i] = view.getUint16(o + 4, true);
+        previous[i] = current[at];
+        current[at] = material[i];
+      }
+      const n = view.getUint32(o, true); o += 4;
+      const entities = {
+        n, id: new Uint32Array(n), type: new Uint16Array(n), pos: new Uint16Array(n * 3),
+        facing: new Uint8Array(n), result: new Uint8Array(n), held: new Uint16Array(n),
+      };
+      for (let i = 0; i < n; i++, o += 16) {
+        entities.id[i] = view.getUint32(o, true);
+        entities.type[i] = view.getUint16(o + 4, true);
+        entities.pos[i * 3] = view.getUint16(o + 6, true);
+        entities.pos[i * 3 + 1] = view.getUint16(o + 8, true);
+        entities.pos[i * 3 + 2] = view.getUint16(o + 10, true);
+        entities.facing[i] = view.getUint8(o + 12);
+        entities.result[i] = view.getUint8(o + 13);
+        entities.held[i] = view.getUint16(o + 14, true);
+      }
+      const globals = new Float64Array(globalCount);
+      for (let i = 0; i < globalCount; i++, o += 8) globals[i] = view.getFloat64(o, true);
+      const results = new Uint32Array(resultCount);
+      for (let i = 0; i < resultCount; i++, o += 4) results[i] = view.getUint32(o, true);
+      frames.push({ tick, index, material, previous, entities, globals, results });
+    }
+  } catch (err) {
+    if (!(err instanceof RangeError)) throw err;
+    // A truncated file (simulation still running or crashed): keep the complete frames.
+  }
+  if (frames.length === 0) throw new Error('The recording has no frames.');
+
+  const colors = [], solid = new Uint8Array(header.materials.length);
+  for (const m of header.materials) {
+    colors[m.id] = new THREE.Color(m.color);
+    solid[m.id] = m.solid ? 1 : 0;
+  }
+  const typeColors = header.entityTypes.map((t) => new THREE.Color(t.color));
+  const quiet = new Set(['None', 'Success'].map((name) => header.results.indexOf(name)));
+  return { header, size: [X, Y, Z], initial, frames, colors, solid, typeColors, quiet };
+}
+
+// ---------- scene ----------
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+$('stage').appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x15171c);
+const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 4000);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+
+scene.add(new THREE.HemisphereLight(0xe8eeff, 0x40352a, 1.5));
+const sun = new THREE.DirectionalLight(0xffffff, 1.6);
+sun.position.set(0.45, 1, 0.3);
+scene.add(sun);
+const fill = new THREE.DirectionalLight(0xc8d4ff, 0.55);
+fill.position.set(-0.6, 0.4, -0.5);
+scene.add(fill);
+
+// The simulation is z-up, three.js is y-up: this maps simulation (x, y, z) to three.js (x, z, -y).
+const root = new THREE.Group();
+root.rotation.x = -Math.PI / 2;
+scene.add(root);
+
+class InstancedLayer {
+  constructor(geometry, material) {
+    this.geometry = geometry;
+    this.material = material;
+    this.mesh = null;
+    this.capacity = 0;
+    this.count = 0;
+  }
+
+  begin(maxCount) {
+    if (maxCount > this.capacity) {
+      if (this.mesh) { root.remove(this.mesh); this.mesh.dispose(); }
+      this.capacity = Math.max(maxCount, Math.ceil(this.capacity * 1.5), 256);
+      this.mesh = new THREE.InstancedMesh(this.geometry, this.material, this.capacity);
+      this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      this.mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(this.capacity * 3), 3);
+      this.mesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
+      this.mesh.frustumCulled = false;
+      root.add(this.mesh);
+    }
+    this.count = 0;
+    this.matrices = this.mesh.instanceMatrix.array;
+    this.colors = this.mesh.instanceColor.array;
+  }
+
+  // Scale and translation only, so the rest of each matrix stays identity.
+  push(x, y, z, sx, sy, sz, color, shade = 1) {
+    const m = this.count * 16, c = this.count * 3;
+    this.matrices[m] = sx; this.matrices[m + 5] = sy; this.matrices[m + 10] = sz;
+    this.matrices[m + 12] = x; this.matrices[m + 13] = y; this.matrices[m + 14] = z;
+    this.colors[c] = color.r * shade; this.colors[c + 1] = color.g * shade; this.colors[c + 2] = color.b * shade;
+    this.count++;
+  }
+
+  end(visible = true) {
+    this.mesh.count = this.count;
+    this.mesh.visible = visible;
+    this.mesh.instanceMatrix.needsUpdate = true;
+    this.mesh.instanceColor.needsUpdate = true;
+  }
+}
+
+const cube = new THREE.BoxGeometry(1, 1, 1);
+const voxelLayer = new InstancedLayer(cube, new THREE.MeshLambertMaterial());
+const bodyLayer = new InstancedLayer(cube, new THREE.MeshLambertMaterial());
+const loadLayer = new InstancedLayer(cube, new THREE.MeshLambertMaterial());
+let bounds = null;
+
+// ---------- state ----------
+
+const state = {
+  rec: null, grid: null, frame: 0, playing: false, speed: 20, carry: 0,
+  cutTop: 0, cutFront: 0, showEntities: true, highlightFailures: false,
+  voxelsDirty: false, entitiesDirty: false, scratch: null,
+};
+
+const FACING_OFFSETS = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+
+function hash01(i) {
+  let h = Math.imul(i ^ 0x9e3779b9, 0x85ebca6b);
+  h ^= h >>> 13;
+  h = Math.imul(h, 0xc2b2ae35);
+  h ^= h >>> 16;
+  return (h >>> 0) / 4294967296;
+}
+
+function rebuildVoxels() {
+  const { rec, grid } = state;
+  const [X, Y] = rec.size, XY = X * Y;
+  const top = state.cutTop, front = state.cutFront, solid = rec.solid;
+  const visible = state.scratch;
+  let n = 0;
+  for (let z = 0; z <= top; z++) {
+    for (let y = front; y < Y; y++) {
+      for (let x = 0, i = X * (y + Y * z); x < X; x++, i++) {
+        if (grid[i] === 0) continue;
+        // Draw a voxel if any face touches something see-through: air, non-solid material, a cut or the world edge.
+        if (x === 0 || x === X - 1 || y === front || y === Y - 1 || z === 0 || z === top ||
+            !solid[grid[i - 1]] || !solid[grid[i + 1]] || !solid[grid[i - X]] ||
+            !solid[grid[i + X]] || !solid[grid[i - XY]] || !solid[grid[i + XY]]) {
+          visible[n++] = i;
+        }
+      }
+    }
+  }
+
+  voxelLayer.begin(n);
+  for (let k = 0; k < n; k++) {
+    const i = visible[k];
+    const x = i % X, y = ((i / X) | 0) % Y, z = (i / XY) | 0;
+    voxelLayer.push(x + 0.5, y + 0.5, z + 0.5, 1, 1, 1, rec.colors[grid[i]], 0.88 + 0.14 * hash01(i));
+  }
+  voxelLayer.end();
+}
+
+function updateEntities() {
+  const { rec } = state;
+  const e = rec.frames[state.frame].entities;
+  bodyLayer.begin(e.n);
+  loadLayer.begin(e.n);
+  for (let i = 0; i < e.n; i++) {
+    const x = e.pos[i * 3], y = e.pos[i * 3 + 1], z = e.pos[i * 3 + 2];
+    if (z > state.cutTop || y < state.cutFront) continue;
+    const facing = FACING_OFFSETS[e.facing[i]] ?? FACING_OFFSETS[0];
+    // Bodies are stretched along their facing so direction of travel is visible.
+    const s = facing.map((d) => (d !== 0 ? 0.9 : 0.55));
+    const failed = state.highlightFailures && !rec.quiet.has(e.result[i]);
+    bodyLayer.push(x + 0.5, y + 0.5, z + 0.5, s[0], s[1], s[2], failed ? FAIL_COLOR : rec.typeColors[e.type[i]]);
+    if (e.held[i] !== 0 && rec.colors[e.held[i]]) {
+      loadLayer.push(x + 0.5 + facing[0] * 0.45, y + 0.5 + facing[1] * 0.45, z + 0.5 + facing[2] * 0.45,
+        0.4, 0.4, 0.4, rec.colors[e.held[i]]);
+    }
+  }
+  bodyLayer.end(state.showEntities);
+  loadLayer.end(state.showEntities);
+}
+
+// ---------- HUD ----------
+
+const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+const fmt = (v) => (Number.isInteger(v) ? v.toString() : v.toFixed(2));
+
+function updateHud() {
+  const { rec } = state;
+  const f = rec.frames[state.frame];
+  $('tick').textContent = f.tick;
+  $('frameLabel').textContent = `${state.frame} / ${rec.frames.length - 1}`;
+  $('timeline').value = state.frame;
+
+  const perType = new Array(rec.header.entityTypes.length).fill(0);
+  for (let i = 0; i < f.entities.n; i++) perType[f.entities.type[i]]++;
+  $('population').innerHTML = rec.header.entityTypes
+    .map((t, i) => `<div class="row"><span>${escapeHtml(t.name)}</span><b>${perType[i]}</b></div>`).join('');
+
+  $('globals').innerHTML = rec.header.globals.length === 0 ? '<span class="muted">none</span>' : rec.header.globals
+    .map((name, i) => `<div class="row"><span>${escapeHtml(name)}</span><b>${fmt(f.globals[i])}</b></div>`).join('');
+
+  const rows = rec.header.results
+    .map((name, i) => ({ name, i, count: f.results[i] }))
+    .filter((r) => r.count > 0 && r.name !== 'None');
+  $('results').innerHTML = rows.length === 0 ? '<span class="muted">no actions</span>' : rows
+    .map((r) => `<div class="row ${rec.quiet.has(r.i) ? '' : 'fail'}"><span>${escapeHtml(r.name)}</span><b>${r.count}</b></div>`).join('');
+}
+
+function buildLegend() {
+  const { header } = state.rec;
+  const swatch = (color) => `<span class="swatch" style="background:${escapeHtml(color)}"></span>`;
+  const items = [
+    ...header.materials.filter((m) => m.id !== 0).map((m) => `<div>${swatch(m.color)}${escapeHtml(m.name)}</div>`),
+    ...header.entityTypes.map((t) => `<div>${swatch(t.color)}${escapeHtml(t.name)}</div>`),
+  ];
+  $('legend').innerHTML = items.join('');
+}
+
+// ---------- playback ----------
+
+function seek(target) {
+  const { rec, grid } = state;
+  target = Math.max(0, Math.min(rec.frames.length - 1, Math.floor(target)));
+  while (state.frame < target) {
+    const f = rec.frames[++state.frame];
+    for (let k = 0; k < f.index.length; k++) grid[f.index[k]] = f.material[k];
+    if (f.index.length) state.voxelsDirty = true;
+  }
+  while (state.frame > target) {
+    const f = rec.frames[state.frame--];
+    for (let k = f.index.length - 1; k >= 0; k--) grid[f.index[k]] = f.previous[k];
+    if (f.index.length) state.voxelsDirty = true;
+  }
+  state.entitiesDirty = true;
+  updateHud();
+}
+
+function setPlaying(playing) {
+  if (!state.rec) return;
+  if (playing && state.frame >= state.rec.frames.length - 1) seek(0);
+  state.playing = playing;
+  state.carry = 0;
+  $('play').textContent = playing ? '❚❚ Pause' : '▶ Play';
+}
+
+function openRecording(rec, name) {
+  state.rec = rec;
+  state.grid = rec.initial.slice();
+  state.scratch = new Int32Array(rec.initial.length);
+  state.frame = 0;
+  const [X, Y, Z] = rec.size;
+
+  $('cutTop').max = Z - 1; $('cutTop').value = Z - 1;
+  $('cutFront').max = Y - 1; $('cutFront').value = 0;
+  readCuts();
+  $('timeline').max = rec.frames.length - 1;
+  $('fileName').textContent = `${name} · ${X}×${Y}×${Z} · seed ${rec.header.seed}`;
+  $('fileName').title = name;
+  buildLegend();
+
+  if (bounds) { root.remove(bounds); bounds.geometry.dispose(); }
+  bounds = new THREE.LineSegments(
+    new THREE.EdgesGeometry(new THREE.BoxGeometry(X, Y, Z)),
+    new THREE.LineBasicMaterial({ color: 0x4a5263, transparent: true, opacity: 0.7 }));
+  bounds.position.set(X / 2, Y / 2, Z / 2);
+  root.add(bounds);
+
+  const target = new THREE.Vector3(X / 2, Z * 0.35, -Y / 2);
+  const radius = Math.max(X, Y, Z);
+  camera.position.set(target.x + radius * 0.8, target.y + radius * 0.75, target.z + radius * 0.95);
+  camera.far = radius * 20;
+  camera.updateProjectionMatrix();
+  controls.target.copy(target);
+  controls.update();
+
+  for (const id of ['info', 'view', 'transport']) $(id).classList.remove('hidden');
+  $('empty').classList.add('hidden');
+  state.voxelsDirty = state.entitiesDirty = true;
+  updateHud();
+  setPlaying(false);
+}
+
+async function openBlob(blob, name) {
+  $('error').textContent = '';
+  try {
+    openRecording(await readRecording(blob), name);
+  } catch (err) {
+    $('empty').classList.remove('hidden');
+    $('error').textContent = `Could not open ${name}: ${err.message}`;
+  }
+}
+
+function readCuts() {
+  state.cutTop = +$('cutTop').value;
+  state.cutFront = +$('cutFront').value;
+  $('cutTopValue').textContent = state.cutTop;
+  $('cutFrontValue').textContent = state.cutFront;
+  state.voxelsDirty = state.entitiesDirty = true;
+}
+
+// ---------- input ----------
+
+$('choose').onclick = $('open').onclick = () => $('file').click();
+$('file').onchange = () => { const f = $('file').files[0]; if (f) openBlob(f, f.name); $('file').value = ''; };
+$('play').onclick = () => setPlaying(!state.playing);
+$('first').onclick = () => { setPlaying(false); seek(0); };
+$('last').onclick = () => { setPlaying(false); seek(Infinity); };
+$('back').onclick = () => { setPlaying(false); seek(state.frame - 1); };
+$('forward').onclick = () => { setPlaying(false); seek(state.frame + 1); };
+$('speed').onchange = () => { state.speed = +$('speed').value; };
+$('timeline').oninput = () => seek(+$('timeline').value);
+$('cutTop').oninput = $('cutFront').oninput = readCuts;
+$('showEntities').onchange = () => { state.showEntities = $('showEntities').checked; state.entitiesDirty = true; };
+$('highlightFailures').onchange = () => { state.highlightFailures = $('highlightFailures').checked; state.entitiesDirty = true; };
+
+window.addEventListener('keydown', (e) => {
+  if (!state.rec || e.target.tagName === 'SELECT') return;
+  const step = e.shiftKey ? 10 : 1;
+  if (e.code === 'Space') { e.preventDefault(); setPlaying(!state.playing); }
+  else if (e.code === 'ArrowRight') { setPlaying(false); seek(state.frame + step); }
+  else if (e.code === 'ArrowLeft') { setPlaying(false); seek(state.frame - step); }
+  else if (e.code === 'Home') { setPlaying(false); seek(0); }
+  else if (e.code === 'End') { setPlaying(false); seek(Infinity); }
+});
+
+window.addEventListener('dragover', (e) => { e.preventDefault(); document.body.classList.add('dragging'); });
+window.addEventListener('dragleave', () => document.body.classList.remove('dragging'));
+window.addEventListener('drop', (e) => {
+  e.preventDefault();
+  document.body.classList.remove('dragging');
+  const f = e.dataTransfer.files[0];
+  if (f) openBlob(f, f.name);
+});
+
+// ---------- main loop ----------
+
+function resize() {
+  const w = window.innerWidth, h = window.innerHeight;
+  renderer.setSize(w, h);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+}
+window.addEventListener('resize', resize);
+resize();
+
+let last = performance.now();
+renderer.setAnimationLoop((now) => {
+  const dt = Math.min(0.25, (now - last) / 1000);
+  last = now;
+  if (state.rec && state.playing) {
+    state.carry += dt * state.speed;
+    const steps = Math.floor(state.carry);
+    if (steps > 0) {
+      state.carry -= steps;
+      seek(state.frame + steps);
+      if (state.frame >= state.rec.frames.length - 1) setPlaying(false);
+    }
+  }
+  if (state.rec && state.voxelsDirty) { rebuildVoxels(); state.voxelsDirty = false; }
+  if (state.rec && state.entitiesDirty) { updateEntities(); state.entitiesDirty = false; }
+  controls.update();
+  renderer.render(scene, camera);
+});
+
+const src = new URLSearchParams(location.search).get('rec');
+if (src) {
+  fetch(src)
+    .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.blob(); })
+    .then((blob) => openBlob(blob, src.split('/').pop()))
+    .catch((err) => { $('error').textContent = `Could not load ${src}: ${err.message}`; });
+}
+</script>
+</body>
+</html>
