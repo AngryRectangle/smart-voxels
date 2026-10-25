@@ -9,6 +9,11 @@ public sealed class Dig(params MaterialId[] diggable) : IActuator
 
     public int ArgumentCount => Directions.Count;
 
+    public IReadOnlyList<string> ArgumentNames => Directions.Names;
+
+    public IReadOnlyDictionary<string, object> Properties =>
+        new Dictionary<string, object> { ["materials"] = diggable.Select(m => (int)m.Value).ToArray() };
+
     public ActionResult Propose(in EntityView self, int argument, out Proposal proposal)
     {
         proposal = default;
@@ -36,11 +41,25 @@ public sealed class PickUp(ColumnRef<ushort> carry, params MaterialId[] material
 {
     private readonly HashSet<MaterialId> _materials = [.. materials];
 
+    private string _carryName = "";
+
     public string Name => "pick_up";
 
     public int ArgumentCount => Directions.Count;
 
-    public void Attach(EntityType owner) => owner.EnsureOwns(carry);
+    public IReadOnlyList<string> ArgumentNames => Directions.Names;
+
+    public IReadOnlyDictionary<string, object> Properties => new Dictionary<string, object>
+    {
+        ["materials"] = materials.Select(m => (int)m.Value).ToArray(),
+        ["carry_column"] = _carryName,
+    };
+
+    public void Attach(EntityType owner)
+    {
+        owner.EnsureOwns(carry);
+        _carryName = owner.ColumnName(carry);
+    }
 
     public ActionResult Propose(in EntityView self, int argument, out Proposal proposal)
     {
@@ -76,11 +95,21 @@ public sealed class PickUp(ColumnRef<ushort> carry, params MaterialId[] material
 /// <summary>Puts the carried material into an adjacent empty voxel.</summary>
 public sealed class Place(ColumnRef<ushort> carry) : IActuator
 {
+    private string _carryName = "";
+
     public string Name => "place";
 
     public int ArgumentCount => Directions.Count;
 
-    public void Attach(EntityType owner) => owner.EnsureOwns(carry);
+    public IReadOnlyList<string> ArgumentNames => Directions.Names;
+
+    public IReadOnlyDictionary<string, object> Properties => new Dictionary<string, object> { ["carry_column"] = _carryName };
+
+    public void Attach(EntityType owner)
+    {
+        owner.EnsureOwns(carry);
+        _carryName = owner.ColumnName(carry);
+    }
 
     public ActionResult Propose(in EntityView self, int argument, out Proposal proposal)
     {

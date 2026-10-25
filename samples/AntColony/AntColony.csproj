@@ -6,7 +6,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\src\SmartVoxels.Core\SmartVoxels.Core.csproj" />
+    <ProjectReference Include="..\..\src\SmartVoxels.Server\SmartVoxels.Server.csproj" />
   </ItemGroup>
 
 </Project>

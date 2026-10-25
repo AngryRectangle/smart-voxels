@@ -17,7 +17,7 @@ public sealed class EntityTable
     internal EntityTable(EntityType type)
     {
         Type = type;
-        _columns = type.Columns.Select(c => c.Create()).ToArray();
+        _columns = type.ColumnSpecs.Select(c => c.Create()).ToArray();
     }
 
     public EntityType Type { get; }

@@ -1,11 +1,14 @@
 <Solution>
   <Folder Name="/samples/">
     <Project Path="samples/AntColony/AntColony.csproj" />
+    <Project Path="samples/AntNest/AntNest.csproj" />
   </Folder>
   <Folder Name="/src/">
     <Project Path="src/SmartVoxels.Core/SmartVoxels.Core.csproj" />
+    <Project Path="src/SmartVoxels.Server/SmartVoxels.Server.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/SmartVoxels.Core.Tests/SmartVoxels.Core.Tests.csproj" />
+    <Project Path="tests/SmartVoxels.Server.Tests/SmartVoxels.Server.Tests.csproj" />
   </Folder>
 </Solution>

@@ -10,7 +10,10 @@ public sealed class DelegateSystem(string name, Action<SystemContext> run) : ISy
     public override string ToString() => Name;
 }
 
-/// <summary>Clinging bodies with nothing to hold on to fall one voxel per run.</summary>
+/// <summary>
+/// Clinging bodies with nothing against any face fall one voxel per run. Add it after systems that remove
+/// voxels, so bodies that lose their footing fall in the same tick.
+/// </summary>
 public sealed class Gravity : ISystem
 {
     public void Run(SystemContext context)

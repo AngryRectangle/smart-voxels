@@ -67,8 +67,8 @@ internal sealed class Terrain
             for (int x = 0; x < size.X; x++)
             {
                 float h = baseHeight
-                    + size.Z * 0.16f * (ValueNoise(x, y, 16, seed, 1) * 2 - 1)
-                    + size.Z * 0.06f * (ValueNoise(x, y, 6, seed, 2) * 2 - 1);
+                    + size.Z * 0.08f * (ValueNoise(x, y, 16, seed, 1) * 2 - 1)
+                    + size.Z * 0.03f * (ValueNoise(x, y, 6, seed, 2) * 2 - 1);
 
                 // Flatten the ground over the nest so the chamber sits at a predictable depth.
                 float distance = MathF.Sqrt((x - cx) * (x - cx) + (y - cy) * (y - cy));
@@ -85,10 +85,13 @@ internal sealed class Terrain
         var rng = Rng.For(seed, 0, 0, RngStreams.WorldGen);
         var patches = new List<FoodPatch>();
         const int patchCount = 5;
+
+        // Patches keep the same relative spread: 11–20 voxels out in a 64-wide world, 22–40 in a 128-wide one.
+        float spread = Math.Min(size.X, size.Y) / 64f;
         for (int i = 0; i < patchCount; i++)
         {
             float angle = MathF.Tau * i / patchCount + rng.NextFloat() * 0.8f;
-            float distance = 11 + rng.NextFloat() * 9;
+            float distance = (11 + rng.NextFloat() * 9) * spread;
             int px = Math.Clamp(cx + (int)(MathF.Cos(angle) * distance), 4, size.X - 5);
             int py = Math.Clamp(cy + (int)(MathF.Sin(angle) * distance), 4, size.Y - 5);
             patches.Add(new FoodPatch(px, py, 2 + rng.NextInt(2)));

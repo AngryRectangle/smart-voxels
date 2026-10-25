@@ -64,11 +64,12 @@ public enum IntentKind : byte
 }
 
 /// <summary>What an actuator intends to do, produced from S(t) before conflicts are resolved.</summary>
-public readonly record struct Proposal(IntentKind Kind, Int3 Target)
+/// <param name="Facing">For moves: the facing the entity takes if the move commits. Null means "towards the target".</param>
+public readonly record struct Proposal(IntentKind Kind, Int3 Target, Direction? Facing = null)
 {
     public static Proposal Self() => new(IntentKind.Self, default);
 
     public static Proposal Claim(Int3 target) => new(IntentKind.Claim, target);
 
-    public static Proposal Move(Int3 target) => new(IntentKind.Move, target);
+    public static Proposal Move(Int3 target, Direction? facing = null) => new(IntentKind.Move, target, facing);
 }

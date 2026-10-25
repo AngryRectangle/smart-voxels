@@ -129,7 +129,8 @@
   </div>
   <label class="check"><input id="showEntities" type="checkbox" checked> Show entities</label>
   <label class="check"><input id="highlightFailures" type="checkbox"> Highlight failed actions</label>
-  <div class="section muted">Drag to orbit · right-drag to pan · scroll to zoom · space to play</div>
+  <label class="check" title="Hides the ground and shows what was dug out of it as a solid cast"><input id="showCast" type="checkbox"> Cast of the excavations</label>
+  <div class="section muted">Drag to orbit · right-drag to pan · scroll to zoom · double-click to focus · space to play</div>
 </aside>
 
 <div id="transport" class="panel hidden">
@@ -302,6 +303,8 @@ class InstancedLayer {
     this.mesh.visible = visible;
     this.mesh.instanceMatrix.needsUpdate = true;
     this.mesh.instanceColor.needsUpdate = true;
+    // Instances moved, so the bounds used to skip raycasts must be recomputed.
+    this.mesh.boundingSphere = null;
   }
 }
 
@@ -309,13 +312,16 @@ const cube = new THREE.BoxGeometry(1, 1, 1);
 const voxelLayer = new InstancedLayer(cube, new THREE.MeshLambertMaterial());
 const bodyLayer = new InstancedLayer(cube, new THREE.MeshLambertMaterial());
 const loadLayer = new InstancedLayer(cube, new THREE.MeshLambertMaterial());
+// See-through, so whatever lies inside the excavations (entities, stores) shows through the cast.
+const castLayer = new InstancedLayer(cube, new THREE.MeshLambertMaterial({ transparent: true, opacity: 0.35, depthWrite: false }));
+const CAST_COLOR = new THREE.Color(0xc9cdd6);
 let bounds = null;
 
 // ---------- state ----------
 
 const state = {
   rec: null, grid: null, frame: 0, playing: false, speed: 20, carry: 0,
-  cutTop: 0, cutFront: 0, showEntities: true, highlightFailures: false,
+  cutTop: 0, cutFront: 0, showEntities: true, highlightFailures: false, showCast: false,
   voxelsDirty: false, entitiesDirty: false, scratch: null,
 };
 
@@ -329,15 +335,69 @@ function hash01(i) {
   return (h >>> 0) / 4294967296;
 }
 
+// The ground surface of the first frame, per column: the lowest voxel that is not solid (top), so overhangs such as
+// tree crowns do not count, and the same after a closing (dilate, then erode) that fills pits narrower than the
+// window (level). A hole that was already dug at the start then counts as underground, while slopes and broad valleys
+// keep their height.
+function groundLevel(rec, radius = 4) {
+  const [X, Y, Z] = rec.size;
+  const top = new Int32Array(X * Y);
+  for (let y = 0; y < Y; y++) {
+    for (let x = 0; x < X; x++) {
+      let z = 0;
+      while (z < Z && rec.solid[rec.initial[x + X * (y + Y * z)]]) z++;
+      top[x + X * y] = z;
+    }
+  }
+  const pass = (src, pick, dx, dy) => {
+    const out = new Int32Array(src.length);
+    for (let y = 0; y < Y; y++) {
+      for (let x = 0; x < X; x++) {
+        let v = src[x + X * y];
+        for (let k = -radius; k <= radius; k++) {
+          const u = x + k * dx, w = y + k * dy;
+          if (u >= 0 && u < X && w >= 0 && w < Y) v = pick(v, src[u + X * w]);
+        }
+        out[x + X * y] = v;
+      }
+    }
+    return out;
+  };
+  // Lower one-voxel spikes such as tree trunks to their neighbours first, or the closing would spread them.
+  let level = new Int32Array(X * Y);
+  for (let y = 0; y < Y; y++) {
+    for (let x = 0; x < X; x++) {
+      const i = x + X * y;
+      const around = Math.max(x > 0 ? top[i - 1] : 0, x < X - 1 ? top[i + 1] : 0, y > 0 ? top[i - X] : 0, y < Y - 1 ? top[i + X] : 0);
+      level[i] = Math.min(top[i], around);
+    }
+  }
+  for (const pick of [Math.max, Math.min]) level = pass(pass(level, pick, 1, 0), pick, 0, 1);
+  return { top, level };
+}
+
 function rebuildVoxels() {
   const { rec, grid } = state;
   const [X, Y] = rec.size, XY = X * Y;
   const top = state.cutTop, front = state.cutFront, solid = rec.solid;
   const visible = state.scratch;
-  let n = 0;
+  const ground = state.showCast ? (rec.ground ??= groundLevel(rec)) : null;
+  let n = 0, cast = 0;
   for (let z = 0; z <= top; z++) {
     for (let y = front; y < Y; y++) {
       for (let x = 0, i = X * (y + Y * z); x < X; x++, i++) {
+        const column = x + X * y;
+        if (ground && z < ground.level[column]) {
+          // Underground: draw what was dug out instead of what is there, plus anything put there since the start.
+          // Count voxels that were solid at the start below the top one (which may just have been picked up), and
+          // anything well below the surface.
+          if (grid[i] === 0 && ((solid[rec.initial[i]] && z < ground.top[column] - 1) || z < ground.level[column] - 2)) {
+            visible[visible.length - ++cast] = i;
+          } else if (grid[i] !== 0 && grid[i] !== rec.initial[i]) {
+            visible[n++] = i;
+          }
+          continue;
+        }
         if (grid[i] === 0) continue;
         // Draw a voxel if any face touches something see-through: air, non-solid material, a cut or the world edge.
         if (x === 0 || x === X - 1 || y === front || y === Y - 1 || z === 0 || z === top ||
@@ -356,6 +416,14 @@ function rebuildVoxels() {
     voxelLayer.push(x + 0.5, y + 0.5, z + 0.5, 1, 1, 1, rec.colors[grid[i]], 0.88 + 0.14 * hash01(i));
   }
   voxelLayer.end();
+
+  castLayer.begin(Math.max(cast, 1));
+  for (let k = 1; k <= cast; k++) {
+    const i = visible[visible.length - k];
+    const x = i % X, y = ((i / X) | 0) % Y, z = (i / XY) | 0;
+    castLayer.push(x + 0.5, y + 0.5, z + 0.5, 1, 1, 1, CAST_COLOR, 0.8 + 0.25 * (z / rec.size[2]));
+  }
+  castLayer.end(cast > 0);
 }
 
 function updateEntities() {
@@ -513,6 +581,7 @@ $('timeline').oninput = () => seek(+$('timeline').value);
 $('cutTop').oninput = $('cutFront').oninput = readCuts;
 $('showEntities').onchange = () => { state.showEntities = $('showEntities').checked; state.entitiesDirty = true; };
 $('highlightFailures').onchange = () => { state.highlightFailures = $('highlightFailures').checked; state.entitiesDirty = true; };
+$('showCast').onchange = () => { state.showCast = $('showCast').checked; state.voxelsDirty = true; };
 
 window.addEventListener('keydown', (e) => {
   if (!state.rec || e.target.tagName === 'SELECT') return;
@@ -542,6 +611,20 @@ function resize() {
   camera.updateProjectionMatrix();
 }
 window.addEventListener('resize', resize);
+
+// Double-click a voxel to orbit around it; the camera keeps its angle and distance.
+const raycaster = new THREE.Raycaster();
+renderer.domElement.addEventListener('dblclick', (e) => {
+  const rect = renderer.domElement.getBoundingClientRect();
+  const pointer = new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
+  raycaster.setFromCamera(pointer, camera);
+  const layers = [voxelLayer, castLayer].map((layer) => layer.mesh).filter((mesh) => mesh?.visible);
+  const hit = raycaster.intersectObjects(layers, false)[0];
+  if (!hit) return;
+  const shift = hit.point.clone().sub(controls.target);
+  controls.target.add(shift);
+  camera.position.add(shift);
+});
 resize();
 
 let last = performance.now();

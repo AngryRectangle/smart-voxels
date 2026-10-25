@@ -32,20 +32,17 @@ public readonly struct WorldView
     public EntityId OccupantAt(Int3 p) =>
         _world.Voxels.InBounds(p) ? _world.Occupancy.Get(_world.Voxels.IndexOf(p)) : EntityId.None;
 
-    /// <summary>True if any of the 26 neighbours of p is solid material (what a clinging body can hold on to).</summary>
+    /// <summary>
+    /// True if solid material touches one of the 6 faces of p: what a clinging body can hold on to.
+    /// Touching only along an edge or at a corner does not count.
+    /// </summary>
     public bool HasSupport(Int3 p)
     {
-        for (int dz = -1; dz <= 1; dz++)
+        foreach (var offset in Directions.AllOffsets)
         {
-            for (int dy = -1; dy <= 1; dy++)
+            if (IsSolid(p + offset))
             {
-                for (int dx = -1; dx <= 1; dx++)
-                {
-                    if ((dx | dy | dz) != 0 && IsSolid(new Int3(p.X + dx, p.Y + dy, p.Z + dz)))
-                    {
-                        return true;
-                    }
-                }
+                return true;
             }
         }
 

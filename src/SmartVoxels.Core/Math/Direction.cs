@@ -24,6 +24,9 @@ public static class Directions
 
     public static ReadOnlySpan<Int3> AllOffsets => Offsets;
 
+    /// <summary>Names in enum order, as external tools see them.</summary>
+    public static IReadOnlyList<string> Names { get; } = ["pos_x", "neg_x", "pos_y", "neg_y", "up", "down"];
+
     public static Int3 ToOffset(this Direction direction) => Offsets[(int)direction];
 
     public static Direction Opposite(this Direction direction) => (Direction)((int)direction ^ 1);

@@ -55,6 +55,35 @@ public sealed class LocalVoxels : ISensor
 
     public VoxelChannels Channels { get; }
 
+    public IReadOnlyDictionary<string, object> Properties
+    {
+        get
+        {
+            var channels = new List<string>();
+            var outside = new Dictionary<string, float>();
+            Add(_materialChannel, "material", -1f);
+            Add(_solidChannel, "solid", 1f);
+            Add(_occupiedChannel, "occupied", 0f);
+            return new Dictionary<string, object>
+            {
+                ["radius"] = Radius,
+                ["axes"] = new[] { "channel", "z", "y", "x" },
+                ["channels"] = channels,
+                ["outside_world"] = outside,
+                ["frame"] = "world",
+            };
+
+            void Add(int channel, string name, float outsideValue)
+            {
+                if (channel >= 0)
+                {
+                    channels.Add(name);
+                    outside[name] = outsideValue;
+                }
+            }
+        }
+    }
+
     public void Observe(in EntityView self, Span<float> output)
     {
         var world = self.World;
@@ -128,6 +157,9 @@ public readonly ref struct LocalVoxelsReader
 
     /// <summary>Not solid and no entity in the way.</summary>
     public bool IsFree(Int3 offset) => !IsSolid(offset) && !IsOccupied(offset);
+
+    /// <summary>False if the offset lies outside the world. Needs the Material channel.</summary>
+    public bool IsInsideWorld(Int3 offset) => MaterialAt(offset) >= 0;
 
     private int Cell(Int3 o)
     {

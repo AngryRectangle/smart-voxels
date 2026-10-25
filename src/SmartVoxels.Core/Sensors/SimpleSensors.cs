@@ -4,10 +4,13 @@ namespace SmartVoxels.Sensors;
 public sealed class SelfState(params IColumnRef[] columns) : ISensor
 {
     private readonly IColumnRef[] _columns = [.. columns];
+    private string[] _names = [];
 
     public string Name => "self";
 
     public IReadOnlyList<int> Shape => [_columns.Length];
+
+    public IReadOnlyDictionary<string, object> Properties => new Dictionary<string, object> { ["columns"] = _names };
 
     public void Attach(EntityType owner)
     {
@@ -15,6 +18,8 @@ public sealed class SelfState(params IColumnRef[] columns) : ISensor
         {
             owner.EnsureOwns(column);
         }
+
+        _names = _columns.Select(owner.ColumnName).ToArray();
     }
 
     public void Observe(in EntityView self, Span<float> output)
@@ -35,6 +40,9 @@ public sealed class Beacon(Int3 target) : ISensor
 
     public Int3 Target => target;
 
+    // The target itself is left out: it usually depends on the world's seed.
+    public IReadOnlyDictionary<string, object> Properties => new Dictionary<string, object> { ["components"] = new[] { "dx", "dy", "dz" } };
+
     public void Observe(in EntityView self, Span<float> output)
     {
         var offset = target - self.Position;
@@ -53,6 +61,9 @@ public sealed class Facing : ISensor
     public string Name => "facing";
 
     public IReadOnlyList<int> Shape => [Directions.Count];
+
+    public IReadOnlyDictionary<string, object> Properties =>
+        new Dictionary<string, object> { ["encoding"] = "one_hot", ["labels"] = Directions.Names };
 
     public void Observe(in EntityView self, Span<float> output) => output[(int)self.Facing] = 1f;
 

@@ -42,9 +42,12 @@ public sealed class CommandBuffer
                     break;
 
                 case CommandKind.Despawn:
-                    if (world.Entities.Destroy(command.Entity))
+                    if (world.Entities.TryLocate(command.Entity, out var location))
                     {
-                        stats.Despawned++;
+                        var table = world.Entities[location.Type];
+                        float reward = table.Type.RewardColumn is { } column ? table.Column(column)[location.Row] : 0f;
+                        world.Entities.Destroy(command.Entity);
+                        stats.AddDeparture(new Departure(command.Entity, location.Type, reward));
                     }
 
                     break;

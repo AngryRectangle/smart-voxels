@@ -2,15 +2,23 @@ using System.Diagnostics;
 using SmartVoxels;
 using SmartVoxels.Recording;
 using SmartVoxels.Samples.AntColony;
+using SmartVoxels.Server;
+
+if (args is ["serve", .. var serveArgs])
+{
+    return ScenarioServer.Run(serveArgs, new AntColonyScenario());
+}
 
 var options = Options.Parse(args);
 if (options is null)
 {
-    Console.WriteLine("usage: AntColony [--ticks 2000] [--seed 7] [--size 64x64x32] [--out out/ants.svrec | --no-record]");
+    Console.WriteLine("usage: AntColony [--ticks 2000] [--seed 7] [--size 128x128x32] [--out out/ants.svrec | --no-record]");
+    Console.WriteLine("       AntColony serve [--port 0]      (serve the ant_colony scenario to Python)");
     return 1;
 }
 
-var colony = AntColony.Create(options.Size, options.Seed);
+var settings = new AntColonySettings { Size = [options.Size.X, options.Size.Y, options.Size.Z] };
+var colony = AntColony.Create(settings, new ScenarioContext(options.Seed));
 var world = colony.World;
 using var recorder = options.OutPath is null ? null : new Recorder(world, options.OutPath);
 recorder?.ShowHeldMaterial(colony.Carrying);
@@ -54,7 +62,7 @@ internal sealed record Options(int Ticks, ulong Seed, Int3 Size, string? OutPath
 {
     public static Options? Parse(string[] args)
     {
-        var options = new Options(2000, 7, new Int3(64, 64, 32), Path.Combine("out", "ants.svrec"));
+        var options = new Options(2000, 7, new Int3(128, 128, 32), Path.Combine("out", "ants.svrec"));
         for (int i = 0; i < args.Length; i++)
         {
             string? Next() => i + 1 < args.Length ? args[++i] : null;

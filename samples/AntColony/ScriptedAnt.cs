@@ -1,3 +1,4 @@
+using SmartVoxels.Actuators;
 using SmartVoxels.Sensors;
 
 namespace SmartVoxels.Samples.AntColony;
@@ -9,6 +10,7 @@ internal sealed record AntBody(
     SensorHandle SelfSensor,
     SensorHandle HomeSensor,
     SensorHandle FacingSensor,
+    Locomotion Locomotion,
     ActuatorHandle Move,
     ActuatorHandle Dig,
     ActuatorHandle PickUp,
@@ -18,7 +20,7 @@ internal sealed record AntBody(
 /// A memoryless forager. It only sees its observation: nearby voxels, its own energy and load, the offset to
 /// the nest and its facing. Persistence comes from the world (facing, tunnels), not from hidden policy state.
 /// </summary>
-internal sealed class ScriptedAnt(AntBody body, MaterialId food, IReadOnlyCollection<MaterialId> diggable, Terrain terrain) : IPolicy
+internal sealed class ScriptedAnt(AntBody body, MaterialId food, IReadOnlyCollection<MaterialId> diggable, Terrain terrain, float hungryBelow) : IPolicy
 {
     private const float KeepHeading = 0.75f;
     private const float DigChance = 0.35f;
@@ -47,7 +49,7 @@ internal sealed class ScriptedAnt(AntBody body, MaterialId food, IReadOnlyCollec
             return inChamber && TryDrop(eyes, out var drop) ? drop : GoToward(eyes, home, facing, dig: true, ref rng);
         }
 
-        if (energy < AntRules.HungryBelow)
+        if (energy < hungryBelow)
         {
             // Wait in the chamber to be fed.
             return inChamber ? ActionRequest.None : GoToward(eyes, home, facing, dig: true, ref rng);
@@ -109,7 +111,7 @@ internal sealed class ScriptedAnt(AntBody body, MaterialId food, IReadOnlyCollec
 
             var direction = (Direction)best;
             var offset = direction.ToOffset();
-            if (CanStep(eyes, offset))
+            if (CanStep(eyes, direction))
             {
                 return body.Move.With(direction);
             }
@@ -128,7 +130,7 @@ internal sealed class ScriptedAnt(AntBody body, MaterialId food, IReadOnlyCollec
     /// <summary>Correlated random walk: usually keeps its heading, otherwise picks any possible step.</summary>
     private ActionRequest Wander(LocalVoxelsReader eyes, Direction facing, ref Rng rng)
     {
-        if (rng.Chance(KeepHeading) && CanStep(eyes, facing.ToOffset()))
+        if (rng.Chance(KeepHeading) && CanStep(eyes, facing))
         {
             return body.Move.With(facing);
         }
@@ -137,7 +139,7 @@ internal sealed class ScriptedAnt(AntBody body, MaterialId food, IReadOnlyCollec
         int count = 0;
         for (int d = 0; d < Directions.Count; d++)
         {
-            if (CanStep(eyes, ((Direction)d).ToOffset()))
+            if (CanStep(eyes, (Direction)d))
             {
                 options[count++] = (Direction)d;
             }
@@ -162,28 +164,9 @@ internal sealed class ScriptedAnt(AntBody body, MaterialId food, IReadOnlyCollec
         return false;
     }
 
-    private static bool CanStep(LocalVoxelsReader eyes, Int3 offset) => eyes.IsFree(offset) && HasSupport(eyes, offset);
-
-    /// <summary>Mirrors the engine's clinging rule: some solid material among the 26 neighbours.</summary>
-    private static bool HasSupport(LocalVoxelsReader eyes, Int3 offset)
-    {
-        for (int dz = -1; dz <= 1; dz++)
-        {
-            for (int dy = -1; dy <= 1; dy++)
-            {
-                for (int dx = -1; dx <= 1; dx++)
-                {
-                    var q = offset + new Int3(dx, dy, dz);
-                    if ((dx | dy | dz) != 0 && eyes.Contains(q) && eyes.MaterialAt(q) > 0 && eyes.IsSolid(q))
-                    {
-                        return true;
-                    }
-                }
-            }
-        }
-
-        return false;
-    }
+    /// <summary>Whether a move would succeed: the engine's own movement rule, plus no other ant at the destination.</summary>
+    private bool CanStep(LocalVoxelsReader eyes, Direction direction) =>
+        Move.TryPredict(eyes, body.Locomotion, direction, out var destination) && !eyes.IsOccupied(destination);
 
     private static bool TryFindNearest(LocalVoxelsReader eyes, int material, out Int3 nearest)
     {

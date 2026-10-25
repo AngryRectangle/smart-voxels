@@ -6,8 +6,9 @@ public enum Locomotion : byte
     Free,
 
     /// <summary>
-    /// Can only move into voxels touching solid material (any of the 26 neighbours), so it crawls on floors,
-    /// walls and ceilings. Unsupported bodies fall under <see cref="Systems.Gravity"/>.
+    /// Must keep solid material against one of its 6 faces, so it crawls on floors, walls and ceilings.
+    /// A move that would lose contact wraps around the edge being held instead (see <see cref="Actuators.Move"/>).
+    /// Unsupported bodies fall under <see cref="Systems.Gravity"/>.
     /// </summary>
     Clinging,
 }

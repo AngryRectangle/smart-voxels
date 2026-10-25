@@ -21,6 +21,7 @@ internal sealed class TickPipeline
     private long[] _claimKeys = new long[64];
     private int[] _claimIntents = new int[64];
     private Contender[] _contenders = new Contender[8];
+    private long _observedTick = -1;
 
     public TickPipeline(World world, WorldSpec spec)
     {
@@ -42,8 +43,13 @@ internal sealed class TickPipeline
     public StepStats Run()
     {
         var stats = new StepStats { Tick = _world.Tick };
-        Observe();
+        if (_observedTick != _world.Tick)
+        {
+            Observe();
+        }
+
         Decide();
+        ClearRewards();
         Collect();
         ResolveClaims();
         ResolveMoves();
@@ -51,10 +57,12 @@ internal sealed class TickPipeline
         CountResults(stats);
         RunSystems();
         _commands.Playback(_world, stats);
+        _observedTick = -1;
         return stats;
     }
 
-    private void Observe()
+    /// <summary>Observations of S(t) for every entity type with a policy; the next <see cref="Run"/> reuses them.</summary>
+    public void Observe()
     {
         var view = _world.View;
         foreach (var table in _world.Entities.Tables)
@@ -85,6 +93,25 @@ internal sealed class TickPipeline
                 }
             }
         }
+
+        _observedTick = _world.Tick;
+    }
+
+    public void InvalidateObservations() => _observedTick = -1;
+
+    public ReadOnlySpan<float> ObservationsOf(EntityType type)
+    {
+        if (_observedTick != _world.Tick)
+        {
+            throw new InvalidOperationException("Call World.Observe() first; observations are not current.");
+        }
+
+        if (type.Policy is null)
+        {
+            throw new InvalidOperationException($"Entity type '{type.Name}' has no policy, so it is not observed.");
+        }
+
+        return _observations[type.Id.Value].AsSpan(0, _world.Entities[type].Count * type.ObservationSize);
     }
 
     private void Decide()
@@ -96,6 +123,18 @@ internal sealed class TickPipeline
             if (policy is not null && table.Count > 0)
             {
                 policy.Decide(new PolicyBatch(table, _observations[table.Type.Id.Value], _world.Seed, _world.Tick));
+            }
+        }
+    }
+
+    /// <summary>Rewards count what happens from here on, so they are cleared after policies have read the state.</summary>
+    private void ClearRewards()
+    {
+        foreach (var table in _world.Entities.Tables)
+        {
+            if (table.Type.RewardColumn is { } column)
+            {
+                table.Column(column).Clear();
             }
         }
     }
@@ -342,7 +381,7 @@ internal sealed class TickPipeline
             }
 
             intent.Table.SetPosition(intent.Row, intent.Proposal.Target);
-            if (Directions.FromOffset(intent.Proposal.Target - intent.Source) is { } facing)
+            if ((intent.Proposal.Facing ?? Directions.FromOffset(intent.Proposal.Target - intent.Source)) is { } facing)
             {
                 intent.Table.SetFacing(intent.Row, facing);
             }

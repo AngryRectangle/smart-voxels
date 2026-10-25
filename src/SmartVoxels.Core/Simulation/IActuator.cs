@@ -1,3 +1,5 @@
+using System.Collections.ObjectModel;
+
 namespace SmartVoxels;
 
 /// <summary>
@@ -7,10 +9,17 @@ namespace SmartVoxels;
 /// </summary>
 public interface IActuator
 {
+    /// <summary>Kind of actuator, e.g. "move". Also its default name on an entity type.</summary>
     string Name { get; }
 
     /// <summary>Number of discrete argument values, e.g. 6 for a direction.</summary>
     int ArgumentCount { get; }
+
+    /// <summary>A label per argument value (e.g. direction names) for external policies, or null.</summary>
+    IReadOnlyList<string>? ArgumentNames => null;
+
+    /// <summary>Extra description for external policies; same rules as <see cref="ISensor.Properties"/>.</summary>
+    IReadOnlyDictionary<string, object> Properties => ReadOnlyDictionary<string, object>.Empty;
 
     /// <summary>Called when the actuator is added to an entity type; validate column handles here.</summary>
     void Attach(EntityType owner)

@@ -1,42 +1,33 @@
 namespace SmartVoxels.Samples.AntColony;
 
-internal static class AntRules
-{
-    public const float MaxEnergy = 100;
-
-    /// <summary>Energy lost per metabolism run (every 10 ticks).</summary>
-    public const float EnergyPerRun = 1;
-
-    /// <summary>Ants below this go home to eat.</summary>
-    public const float HungryBelow = 35;
-
-    /// <summary>Ants in the chamber below this are fed from the colony store.</summary>
-    public const float FedBelow = 70;
-
-    public const int BirthCost = 4;
-    public const int MaxPopulation = 400;
-    public const int InitialAnts = 40;
-    public const int InitialFood = 10;
-}
-
 internal sealed record ColonyGlobals(GlobalId Food, GlobalId Delivered, GlobalId Born, GlobalId Died);
 
+/// <summary>Per-ant data columns the colony systems work on.</summary>
+internal sealed record AntColumns(
+    EntityTypeId Ant,
+    ColumnRef<float> Energy,
+    ColumnRef<ushort> Carrying,
+    ColumnRef<ushort> CarriedBefore,
+    ColumnRef<float> Reward);
+
 /// <summary>Ants burn energy; starved ants die and leave their load where they fell.</summary>
-internal sealed class Metabolism(EntityTypeId ant, ColumnRef<float> energy, ColumnRef<ushort> carrying, ColonyGlobals globals) : ISystem
+internal sealed class Metabolism(AntColumns columns, ColonyGlobals globals, AntColonySettings settings) : ISystem
 {
     public void Run(SystemContext context)
     {
-        var ants = context.World.Entities[ant];
-        var energies = ants.Column(energy);
-        var loads = ants.Column(carrying);
+        var ants = context.World.Entities[columns.Ant];
+        var energies = ants.Column(columns.Energy);
+        var loads = ants.Column(columns.Carrying);
+        var rewards = ants.Column(columns.Reward);
         for (int row = 0; row < ants.Count; row++)
         {
-            energies[row] -= AntRules.EnergyPerRun;
+            energies[row] -= settings.MetabolismCost;
             if (energies[row] > 0)
             {
                 continue;
             }
 
+            rewards[row] += settings.DeathReward;
             context.Commands.Despawn(ants.Ids[row]);
             if (loads[row] != 0)
             {
@@ -52,7 +43,7 @@ internal sealed class Metabolism(EntityTypeId ant, ColumnRef<float> energy, Colu
 /// The colony itself: food dropped in the chamber goes into the store, hungry ants in the chamber eat from it,
 /// and surplus food hatches new ants on the chamber floor.
 /// </summary>
-internal sealed class Nest(Terrain terrain, EntityTypeId ant, ColumnRef<float> energy, MaterialId food, ColonyGlobals globals) : ISystem
+internal sealed class Nest(Terrain terrain, AntColumns columns, MaterialId food, ColonyGlobals globals, AntColonySettings settings) : ISystem
 {
     public void Run(SystemContext context)
     {
@@ -76,13 +67,13 @@ internal sealed class Nest(Terrain terrain, EntityTypeId ant, ColumnRef<float> e
             }
         }
 
-        var ants = world.Entities[ant];
-        var energies = ants.Column(energy);
+        var ants = world.Entities[columns.Ant];
+        var energies = ants.Column(columns.Energy);
         for (int row = 0; row < ants.Count && store[globals.Food] >= 1; row++)
         {
-            if (energies[row] < AntRules.FedBelow && terrain.InChamber(ants.Positions[row]))
+            if (energies[row] < settings.FedBelow && terrain.InChamber(ants.Positions[row]))
             {
-                energies[row] = AntRules.MaxEnergy;
+                energies[row] = settings.MaxEnergy;
                 store[globals.Food] -= 1;
             }
         }
@@ -91,7 +82,7 @@ internal sealed class Nest(Terrain terrain, EntityTypeId ant, ColumnRef<float> e
         var chosen = new HashSet<Int3>();
         for (int attempt = 0; attempt < 16; attempt++)
         {
-            if (store[globals.Food] < AntRules.BirthCost || ants.Count + chosen.Count >= AntRules.MaxPopulation)
+            if (store[globals.Food] < settings.BirthCost || ants.Count + chosen.Count >= settings.MaxPopulation)
             {
                 break;
             }
@@ -105,9 +96,37 @@ internal sealed class Nest(Terrain terrain, EntityTypeId ant, ColumnRef<float> e
                 continue;
             }
 
-            context.Commands.Spawn(ant, cell, (Direction)rng.NextInt(4));
-            store[globals.Food] -= AntRules.BirthCost;
+            context.Commands.Spawn(columns.Ant, cell, (Direction)rng.NextInt(4));
+            store[globals.Food] -= settings.BirthCost;
             store[globals.Born] += 1;
+        }
+    }
+}
+
+/// <summary>
+/// Pays ants for foraging: for picking up food, and for dropping it while inside the nest chamber. Scripted ants
+/// ignore rewards; they are for policies that learn.
+/// </summary>
+internal sealed class ForagingRewards(Terrain terrain, AntColumns columns, MaterialId food, AntColonySettings settings) : ISystem
+{
+    public void Run(SystemContext context)
+    {
+        var ants = context.World.Entities[columns.Ant];
+        var loads = ants.Column(columns.Carrying);
+        var before = ants.Column(columns.CarriedBefore);
+        var rewards = ants.Column(columns.Reward);
+        for (int row = 0; row < ants.Count; row++)
+        {
+            if (before[row] == 0 && loads[row] == food.Value)
+            {
+                rewards[row] += settings.PickUpReward;
+            }
+            else if (before[row] == food.Value && loads[row] == 0 && terrain.InChamber(ants.Positions[row]))
+            {
+                rewards[row] += settings.DeliveryReward;
+            }
+
+            before[row] = loads[row];
         }
     }
 }

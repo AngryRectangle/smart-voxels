@@ -1,3 +1,5 @@
+using System.Collections.ObjectModel;
+
 namespace SmartVoxels;
 
 /// <summary>
@@ -6,10 +8,18 @@ namespace SmartVoxels;
 /// </summary>
 public interface ISensor
 {
+    /// <summary>Kind of sensor, e.g. "local_voxels". Also its default name on an entity type.</summary>
     string Name { get; }
 
     /// <summary>Output shape, row-major. The sensor writes exactly product(Shape) floats.</summary>
     IReadOnlyList<int> Shape { get; }
+
+    /// <summary>
+    /// How to read the output, for external policies: axis names, channel labels, encodings. Values are numbers,
+    /// strings or lists and dictionaries of them. They describe the layout only, so they must not depend on the
+    /// world's contents (every world built from the same settings must report the same properties).
+    /// </summary>
+    IReadOnlyDictionary<string, object> Properties => ReadOnlyDictionary<string, object>.Empty;
 
     /// <summary>Called when the sensor is added to an entity type; validate column handles here.</summary>
     void Attach(EntityType owner)

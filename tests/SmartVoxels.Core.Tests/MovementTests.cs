@@ -203,6 +203,100 @@ public class MovementTests
     }
 
     [Fact]
+    public void Touching_solid_only_along_an_edge_is_not_support()
+    {
+        var s = Scenario.Create(locomotion: Locomotion.Clinging, configure: spec => spec.AddSystem(new Gravity()));
+        s.World.Voxels[3, 3, 1] = s.Stone;
+        var a = s.Spawn(2, 3, 2);
+
+        s.Step();
+        Assert.Equal(new Int3(2, 3, 1), s.PositionOf(a));
+        s.Step();
+        Assert.Equal(new Int3(2, 3, 1), s.PositionOf(a));
+    }
+
+    [Fact]
+    public void Clinging_bodies_step_up_onto_a_block_one_voxel_higher()
+    {
+        var s = Scenario.Create(locomotion: Locomotion.Clinging);
+        s.World.Voxels.Fill(new Int3(0, 0, 0), new Int3(8, 8, 1), s.Stone);
+        s.World.Voxels[3, 2, 1] = s.Stone;
+        var a = s.Spawn(2, 2, 1);
+
+        s.Move(a, Direction.Up);
+        s.Step();
+
+        Assert.Equal(ActionResult.Success, s.ResultOf(a));
+        Assert.Equal(new Int3(3, 2, 2), s.PositionOf(a));
+        Assert.Equal(Direction.PosX, s.World.Entity(a).Facing);
+        s.AssertOccupancyConsistent();
+    }
+
+    [Fact]
+    public void Clinging_bodies_step_down_off_a_ledge()
+    {
+        var s = Scenario.Create(locomotion: Locomotion.Clinging);
+        s.World.Voxels.Fill(new Int3(0, 0, 0), new Int3(8, 8, 1), s.Stone);
+        s.World.Voxels[2, 2, 1] = s.Stone;
+        var a = s.Spawn(2, 2, 2);
+
+        s.Move(a, Direction.PosX);
+        s.Step();
+
+        Assert.Equal(ActionResult.Success, s.ResultOf(a));
+        Assert.Equal(new Int3(3, 2, 1), s.PositionOf(a));
+        Assert.Equal(Direction.PosX, s.World.Entity(a).Facing);
+    }
+
+    [Fact]
+    public void Clinging_bodies_crawl_over_the_top_of_a_wall()
+    {
+        var s = Scenario.Create(size: new Int3(8, 8, 6), locomotion: Locomotion.Clinging);
+        s.World.Voxels.Fill(new Int3(4, 2, 0), new Int3(5, 3, 3), s.Stone);
+        var a = s.Spawn(3, 2, 1);
+
+        s.Move(a, Direction.Up);
+        s.Step();
+        Assert.Equal(new Int3(3, 2, 2), s.PositionOf(a));
+
+        s.Move(a, Direction.Up);
+        s.Step();
+        Assert.Equal(new Int3(4, 2, 3), s.PositionOf(a));
+        Assert.Equal(Direction.PosX, s.World.Entity(a).Facing);
+    }
+
+    [Fact]
+    public void Clinging_bodies_cannot_let_go_of_a_ceiling()
+    {
+        var s = Scenario.Create(locomotion: Locomotion.Clinging);
+        s.World.Voxels.Fill(new Int3(0, 0, 3), new Int3(8, 8, 4), s.Stone);
+        var a = s.Spawn(2, 2, 2);
+
+        s.Move(a, Direction.Down);
+        s.Step();
+        Assert.Equal(ActionResult.NoSupport, s.ResultOf(a));
+
+        s.Move(a, Direction.PosX);
+        s.Step();
+        Assert.Equal(new Int3(3, 2, 2), s.PositionOf(a));
+    }
+
+    [Fact]
+    public void Wrapping_needs_the_corner_to_be_open()
+    {
+        var s = Scenario.Create(locomotion: Locomotion.Clinging);
+        s.World.Voxels.Fill(new Int3(0, 0, 0), new Int3(8, 8, 1), s.Stone);
+        s.World.Voxels[3, 2, 1] = s.Stone;
+        s.World.Voxels[2, 2, 2] = s.Stone;
+        var a = s.Spawn(2, 2, 1);
+
+        s.Move(a, Direction.Up);
+        s.Step();
+
+        Assert.Equal(ActionResult.Blocked, s.ResultOf(a));
+    }
+
+    [Fact]
     public void Gravity_drops_unsupported_clinging_bodies_until_they_land()
     {
         var s = Scenario.Create(locomotion: Locomotion.Clinging, configure: spec => spec.AddSystem(new Gravity()));
